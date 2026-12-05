@@ -506,7 +506,7 @@
         <p class="frequency-status" role="status">Loading reviewed papers…</p>
       </section>`;
     const panel = $('.frequency', view);
-    import('./el-frequency.mjs?v=2')
+    import('./el-frequency.mjs?v=3')
       .then(({ mountFrequency }) => mountFrequency(panel))
       .catch(() => {
         $('.frequency-status', panel).textContent = 'The reviewed papers could not load. Reload the page to try again.';

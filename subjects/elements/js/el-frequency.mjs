@@ -69,7 +69,40 @@ function questionRow({ paper, ref, marks, page, credit }) {
   return row;
 }
 
-function skillRow({ skill: [code, name, lesson], topic, stats }, total) {
+function packButton(code, filters) {
+  const area = element('div', '', 'frequency-pack');
+  const button = element('button', 'Download practice PDF', 'pill');
+  button.type = 'button';
+  const status = element('p', '', 'frequency-meta');
+  status.setAttribute('role', 'status');
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    status.textContent = 'Making your practice PDF…';
+    try {
+      const params = new URLSearchParams({ code, ...filters });
+      const response = await fetch('/__fresh_maths_pack/download?' + params);
+      if (response.status === 422) throw new Error(await response.text());
+      if (!response.ok) throw new Error('The practice PDF could not be made. Please try again.');
+      const file = await response.blob();
+      const url = URL.createObjectURL(file);
+      const download = link('', url);
+      download.download = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1]
+        || 'maths-practice.pdf';
+      area.append(download);
+      download.click();
+      download.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 15000);
+      status.textContent = 'Practice PDF downloaded.';
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  area.append(button, status);
+  return area;
+}
+function skillRow({ skill: [code, name, lesson], topic, stats }, total, packFilters) {
   const row = element('li', '', 'frequency-skill');
   const details = element('details', '', 'frequency-refs');
   details.dataset.code = code;
@@ -85,6 +118,7 @@ function skillRow({ skill: [code, name, lesson], topic, stats }, total) {
   summary.append(title, topicLabel, element('span', detail, 'frequency-marks'));
   const body = element('div', '', 'frequency-skill-body');
   if (parts) {
+    if (packFilters) body.append(packButton(code, packFilters));
     const questions = element('ul', '', 'frequency-question-list');
     for (const question of stats.questions) questions.append(questionRow(question));
     body.append(questions);
@@ -101,6 +135,10 @@ export async function mountFrequency(panel) {
   const response = await fetch(new URL('../data/reviewed-papers.json?v=2', import.meta.url));
   if (!response.ok) throw new Error('Reviewed papers HTTP ' + response.status);
   const data = await response.json();
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  const canDownload = local && await fetch('/__fresh_maths_pack/status')
+    .then(result => result.ok && result.headers.get('Content-Type')?.startsWith('application/json'))
+    .catch(() => false);
   if (!panel.isConnected) return;
 
   panel.innerHTML = `
@@ -167,6 +205,7 @@ export async function mountFrequency(panel) {
       .map(entry => ({ ...entry, stats: bySkill.get(entry.skill[0]) }))
       .sort((a, b) => (b.stats?.marks ?? 0) - (a.stats?.marks ?? 0) || a.skill[1].localeCompare(b.skill[1]));
 
+    const packFilters = canDownload ? { tier: tier.value, period: period.value, component: component.value } : null;
     const groups = document.createDocumentFragment();
     for (const [key, title, description] of bands) {
       const entries = ranked.filter(entry => bandFor(entry.stats?.marks ?? 0, total) === key);
@@ -179,7 +218,7 @@ export async function mountFrequency(panel) {
         plural(entries.length, 'concept') + ' · ' + description, 'frequency-meta'));
       const list = element('ol', '', 'frequency-skills');
       for (const entry of entries) {
-        const row = skillRow(entry, total);
+        const row = skillRow(entry, total, packFilters);
         row.firstElementChild.open = openSkills.has(entry.skill[0]);
         list.append(row);
       }

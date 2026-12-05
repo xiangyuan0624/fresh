@@ -140,3 +140,9 @@
 @media (max-width: 490px) {
   .frequency-filters, .frequency-question { grid-template-columns: 1fr; }
 }
+
+.frequency-pack { margin: 8px 0 12px; }
+.frequency-pack .pill { min-height: 40px; padding: 8px 16px; font-size: 14px; }
+.frequency-pack .pill:disabled { opacity: .7; cursor: wait; }
+.frequency-pack [role="status"] { margin: 6px 0 0; white-space: pre-line; }
+.frequency-pack [role="status"]:empty { display: none; }

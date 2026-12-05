@@ -1,0 +1,120 @@
+/* Elements: reviewed IGCSE papers and skill frequency */
+.frequency {
+  width: var(--w);
+  margin: 0 auto;
+  padding: clamp(22px, 4vw, 48px) 0 clamp(48px, 8vw, 96px);
+  color: var(--txt);
+}
+.frequency-filters {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr 1.45fr;
+  gap: 12px;
+  padding: clamp(14px, 2vw, 24px);
+  border-radius: 24px;
+  background: var(--tile);
+}
+.frequency-filters label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.frequency-filters :is(input, select) {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid color-mix(in srgb, var(--txt) 20%, transparent);
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: var(--tile2);
+  color: var(--txt);
+  font: 400 16px/1.3 var(--sf);
+  color-scheme: dark;
+}
+:root[data-theme="light"] .frequency-filters :is(input, select) { color-scheme: light; }
+.frequency-coverage {
+  margin: 12px 0 22px;
+  padding: 10px 16px;
+  border-radius: 16px;
+  background: var(--tile);
+  font-size: 15px;
+}
+.frequency-coverage summary,
+.frequency-refs summary { cursor: pointer; }
+.frequency-coverage summary { padding: 4px 0; }
+.frequency-coverage p { max-width: 70ch; }
+.frequency-toolbar,
+.frequency-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.frequency-toolbar { justify-content: space-between; margin: 0 0 12px; }
+.frequency-status { margin: 0; color: var(--gray); font-size: 15px; }
+.frequency-actions button {
+  min-height: 44px;
+  padding: 7px 13px;
+  border: 0;
+  border-radius: 980px;
+  background: var(--tile);
+  color: var(--blue);
+  font: 500 14px var(--sf);
+  cursor: pointer;
+}
+.frequency-results { display: grid; gap: 8px; }
+.frequency-topic { border-radius: 18px; background: var(--tile); }
+.frequency-topic-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 10px;
+  align-items: center;
+  gap: 5px 16px;
+  min-height: 60px;
+  padding: 13px 18px;
+  list-style: none;
+  cursor: pointer;
+}
+.frequency-topic-summary::-webkit-details-marker { display: none; }
+.frequency-topic-summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--blue);
+  border-bottom: 2px solid var(--blue);
+  transform: rotate(45deg) translateY(-2px);
+}
+.frequency-topic[open] > .frequency-topic-summary::after { transform: rotate(225deg); }
+.frequency-topic-summary > strong { font: 650 clamp(17px, 2vw, 21px)/1.2 var(--sfd); }
+.frequency-actions button:hover,
+.frequency-topic-summary:hover { background: var(--tile2); border-radius: 18px; }
+.frequency-meta { color: var(--gray); font-size: 14px; font-weight: 400; }
+.frequency-skills {
+  margin: 0;
+  padding: 0 clamp(12px, 2vw, 24px) 6px;
+  list-style: none;
+}
+.frequency-skill {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 2px 16px;
+  padding: 11px 0;
+  border-top: 1px solid color-mix(in srgb, var(--txt) 12%, transparent);
+}
+.frequency-skill .frequency-meta { display: block; margin: 3px 0 0 16px; }
+.frequency-skill-name { padding-inline-start: 16px; }
+.frequency-skill-name .frequency-meta { margin-inline-start: 0; }
+.frequency a { text-underline-offset: .2em; }
+.frequency-skill > a { font-size: 14px; padding-block: 2px; }
+.frequency-refs ul { margin: 8px 0 0; padding-inline-start: 32px; font-size: 14px; }
+
+@media (max-width: 760px) {
+  .frequency-filters { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 490px) {
+  .frequency-filters, .frequency-skill { grid-template-columns: 1fr; }
+  .frequency-skill > a { margin-inline-start: 16px; }
+  .frequency-topic-summary { grid-template-columns: minmax(0, 1fr) 10px; }
+  .frequency-topic-summary .frequency-meta { grid-area: 2 / 1; }
+  .frequency-topic-summary::after { grid-area: 1 / 2; }
+}

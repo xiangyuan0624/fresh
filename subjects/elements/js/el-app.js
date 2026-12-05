@@ -1,6 +1,6 @@
 /* Elements — the app. A course nav bar on every page; the home page (choose a course, then the lectures and a
    scroll-driven story); course pages (units in order, lessons in order); lesson pages that lead through
-   Watch → Learn → Practise. Routes: #home, #book/<course>, #t/<lesson>[/watch|learn|practise]. */
+   Watch → Learn → Practise. Routes: #home, #book/<course>, #frequency, #t/<lesson>[/watch|learn|practise]. */
 (function () {
   const EL = window.EL, $ = EL.$, $$ = EL.$$, esc = EL.esc;
   /* every lesson has a lecture: three drawn by hand, the rest built from the lesson by el-lectkit.js (about 17 minutes each) */
@@ -70,7 +70,7 @@
     const g = $('#gate'); if (!g) return;
     let asked = false, seen = false;
     try { asked = sessionStorage.getItem('el-film') === '1'; sessionStorage.removeItem('el-film'); seen = sessionStorage.getItem('el-in') === '1'; } catch (e) {}
-    if (seen && !asked) { g.remove(); return; }
+    if (!asked && (seen || location.hash === '#frequency')) { g.remove(); return; }
     g.hidden = false;
     document.body.classList.add('gated');
     const enter = $('#gate-enter'), msg = $('#gate-msg'), load = $('#gate-load'), snd = $('#gate-sound');
@@ -262,6 +262,7 @@
           <a class="pill" href="#t/${n.id}">${c.begun ? 'Continue' : 'Start'}: Lesson ${EL.num(n.id)}</a>
           <div class="cp-prog"><span class="cp-bar" aria-hidden="true"><i style="width:${((c.qed / c.n) * 100).toFixed(1)}%"></i></span><span>${c.qed} of ${c.n} lessons mastered</span></div>
           ${EL.my.chosen() && !EL.my.has(b) ? '<button type="button" class="pill glass" id="cp-add">Add to my courses</button>' : ''}
+          ${b === 'ig' ? '<a class="pill glass" href="#frequency">Past-paper frequency</a>' : ''}
         </div>
       </header>
       <div class="cb">
@@ -493,7 +494,26 @@
   }
 
   /* ---------- router ---------- */
-  const PAGE_T = { study: 'Study', test: 'Tests', plan: 'Plan', activity: 'Activity', courses: 'Your courses' };
+  function frequencyPage(view) {
+    view.innerHTML = `
+      <header class="cp">
+        <p class="cp-k">Cambridge IGCSE Mathematics · 0580</p>
+        <h1 class="cp-t">Past-paper frequency.</h1>
+        <p class="cp-sub">See which skills appeared in the papers reviewed so far.</p>
+        <div class="cp-row"><a class="pill glass" href="#book/ig">Back to IGCSE Mathematics</a></div>
+      </header>
+      <section class="frequency" aria-label="Skill frequency">
+        <p class="frequency-status" role="status">Loading reviewed papers…</p>
+      </section>`;
+    const panel = $('.frequency', view);
+    import('./el-frequency.mjs?v=1')
+      .then(({ mountFrequency }) => mountFrequency(panel))
+      .catch(() => {
+        $('.frequency-status', panel).textContent = 'The reviewed papers could not load. Reload the page to try again.';
+      });
+  }
+
+  const PAGE_T = { study: 'Study', test: 'Tests', plan: 'Plan', activity: 'Activity', courses: 'Your courses', frequency: 'Past-paper frequency' };
   function route() {
     teardown();
     const view = $('#view'), h = location.hash.replace(/^#/, '').split('/');
@@ -501,6 +521,7 @@
     let sec = '';
     if (h[0] === 'book' && book(h[1])) bookPage(view, h[1]);
     else if (h[0] === 't' && EL.byId[h[1]]) topicPage(view, h[1], h[2]);
+    else if (h[0] === 'frequency') { sec = 'frequency'; frequencyPage(view); }
     else if (PAGE_T[h[0]] && EL.pages[h[0]]) { sec = h[0]; EL.pages[h[0]](view, h[1], h[2], h[3]); }
     else home(view);
     const cur = h[0] === 'book' ? h[1] : h[0] === 't' && EL.byId[h[1]] ? EL.byId[h[1]].b : '';

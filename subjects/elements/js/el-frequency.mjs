@@ -1,6 +1,14 @@
 const components = { core: ['1', '3'], extended: ['2', '4'] };
 const sessions = { mar: 'Feb/Mar', jun: 'May/Jun', nov: 'Oct/Nov' };
 const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
+const markNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
+const fmt = number => markNumber.format(number);
+const bands = [
+  ['high', 'High priority', 'At least 2% of the available marks'],
+  ['medium', 'Medium priority', '1% to less than 2%'],
+  ['low', 'Lower priority', 'Less than 1%, with at least one appearance'],
+  ['unseen', 'No recorded marks', 'No matching question parts in the selected papers'],
+];
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -15,90 +23,105 @@ function link(text, href) {
   return node;
 }
 
-function paperLink(paper, type = 'qp') {
-  const label = sessions[paper.session] + ' ' + paper.year + ' · 0580/' + paper.variant;
-  const href = 'https://files.askzbot.com/papers/cie/0580/' + paper.year + '-' + paper.session
-    + '/' + type + '-' + paper.variant + '.pdf';
-  return link(type === 'qp' ? label : 'Mark scheme', href);
+function paperLabel(paper) {
+  return sessions[paper.session] + ' ' + paper.year + ' · 0580/' + paper.variant;
 }
 
-function countSkills(papers) {
-  const stats = new Map();
+function paperUrl(paper, type, page) {
+  return 'https://files.askzbot.com/papers/cie/0580/' + paper.year + '-' + paper.session
+    + '/' + type + '-' + paper.variant + '.pdf' + (page ? '#page=' + page : '');
+}
+
+function tally(papers) {
+  const bySkill = new Map();
+  let taggedMarks = 0;
   for (const paper of papers) {
-    for (const [question, codes] of Object.entries(paper.questions)) {
-      for (const code of new Set(codes)) {
-        if (!stats.has(code)) stats.set(code, new Map());
-        const matches = stats.get(code);
-        if (!matches.has(paper)) matches.set(paper, []);
-        matches.get(paper).push(question);
+    for (const [ref, marks, page, codes] of paper.questions) {
+      const skills = [...new Set(codes)];
+      if (!skills.length) continue;
+      taggedMarks += marks;
+      const credit = marks / skills.length;
+      for (const code of skills) {
+        if (!bySkill.has(code)) bySkill.set(code, { marks: 0, papers: new Set(), questions: [] });
+        const stats = bySkill.get(code);
+        stats.marks += credit;
+        stats.papers.add(paper);
+        stats.questions.push({ paper, ref, marks, page, credit });
       }
     }
   }
-  return stats;
+  return { bySkill, taggedMarks };
 }
 
-function skillRow([code, name, lesson], matches, total, core) {
+function bandFor(marks, total) {
+  const share = total ? marks / total : 0;
+  if (share >= 0.02) return 'high';
+  if (share >= 0.01) return 'medium';
+  return marks ? 'low' : 'unseen';
+}
+
+function questionRow({ paper, ref, marks, page, credit }) {
+  const row = element('li', '', 'frequency-question');
+  const target = link('Q' + ref, paperUrl(paper, 'qp', page));
+  target.setAttribute('aria-label', 'Question ' + ref + ', ' + paperLabel(paper));
+  const detail = plural(marks, 'mark') + (credit < marks ? ' · ' + fmt(credit) + ' credited to this concept' : '');
+  row.append(target, element('span', paperLabel(paper), 'frequency-meta'), element('span', detail));
+  return row;
+}
+
+function skillRow({ skill: [code, name, lesson], topic, stats }, total) {
   const row = element('li', '', 'frequency-skill');
-  const count = matches?.size ?? 0;
-  const parts = matches ? [...matches.values()].reduce((sum, refs) => sum + refs.length, 0) : 0;
+  const details = element('details', '', 'frequency-refs');
+  details.dataset.code = code;
+  const summary = element('summary');
   const title = element('strong', name);
-  const meta = element('span', '', 'frequency-meta');
-  const detail = total
-    ? count + ' of ' + plural(total, 'paper') + ' (' + Math.round(count / total * 100) + '%)'
-      + ' · ' + plural(parts, 'question part')
-    : 'No reviewed papers for this selection';
-  meta.textContent = core && code.startsWith('E') ? detail + ' · Outside current Core' : detail;
-
-  if (count) {
-    const details = element('details', '', 'frequency-refs');
-    const summary = element('summary');
-    const refs = element('ul');
-    summary.append(title, meta);
-    for (const [paper, questions] of matches) {
-      const ref = element('li');
-      ref.append(paperLink(paper), ' · Q' + questions.join(', Q'));
-      refs.append(ref);
-    }
-    details.append(summary, refs);
-    row.append(details);
+  const topicLabel = element('span', topic, 'frequency-meta');
+  const marks = stats?.marks ?? 0;
+  const share = total ? 100 * marks / total : 0;
+  const parts = stats?.questions.length ?? 0;
+  const paperCount = stats?.papers.size ?? 0;
+  const detail = fmt(marks) + ' of ' + fmt(total) + ' marks (' + fmt(share) + '%)'
+    + (parts ? ' · ' + plural(parts, 'question part') + ' across ' + plural(paperCount, 'paper') : '');
+  summary.append(title, topicLabel, element('span', detail, 'frequency-marks'));
+  const body = element('div', '', 'frequency-skill-body');
+  if (parts) {
+    const questions = element('ul', '', 'frequency-question-list');
+    for (const question of stats.questions) questions.append(questionRow(question));
+    body.append(questions);
   } else {
-    const label = element('div', '', 'frequency-skill-name');
-    label.append(title, meta);
-    row.append(label);
+    body.append(element('p', 'No matching past questions in this selection.', 'frequency-meta'));
   }
-
-  if (lesson) {
-    const lessonLink = link('Open lesson', '#t/' + lesson);
-    lessonLink.setAttribute('aria-label', 'Open lesson: ' + name);
-    row.append(lessonLink);
-  }
+  if (lesson) body.append(link('Open Elements lesson', '#t/' + lesson));
+  details.append(summary, body);
+  row.append(details);
   return row;
 }
 
 export async function mountFrequency(panel) {
-  const response = await fetch(new URL('../data/reviewed-papers.json?v=1', import.meta.url));
+  const response = await fetch(new URL('../data/reviewed-papers.json?v=2', import.meta.url));
   if (!response.ok) throw new Error('Reviewed papers HTTP ' + response.status);
   const data = await response.json();
   if (!panel.isConnected) return;
 
   panel.innerHTML = `
     <div class="frequency-filters">
-      <label>Find a skill <input type="search" name="skill" placeholder="e.g. quadratics"></label>
+      <label>Find a concept <input type="search" name="skill" placeholder="e.g. quadratics"></label>
       <label>Tier <select name="tier"><option value="extended">Extended</option><option value="core">Core</option></select></label>
-      <label>Exam format <select name="period"><option value="current">2025 onward</option><option value="legacy">2022–2024</option></select></label>
+      <label>Exam format <select name="period"><option value="all">2018–2025</option><option value="current">2025 format</option><option value="legacy">2018–2024</option></select></label>
       <label>Paper <select name="component"></select></label>
     </div>
     <details class="frequency-coverage">
-      <summary>Reviewed papers and how we count</summary>
-      <p>Paper frequency counts each reviewed paper once per skill. The question-part count shows how many tagged parts used that skill. A part can count toward more than one skill.</p>
-      <p>These figures cover a sample of real papers. Use them alongside the full syllabus when planning revision.</p>
+      <summary>Which papers are included and how marks are counted</summary>
+      <p>The sample covers the February/March sitting from 2018 to 2025. Filter to the 2025 format to compare papers that use the current structure.</p>
+      <p>Each question part uses its printed mark value. For a part tagged with several concepts, we divide the marks evenly between them for the ranking. A concept’s share uses the full marks available in the selected papers. Questions on removed topics stay outside the rankings.</p>
+      <p>Expand a concept to see its question parts. Each reference opens the source at the relevant page when available.</p>
       <ul></ul>
     </details>
     <div class="frequency-toolbar">
       <p class="frequency-status" role="status"></p>
       <div class="frequency-actions" hidden>
-        <button type="button" data-open="true">Expand all</button>
-        <button type="button" data-open="false">Collapse all</button>
+        <button type="button" data-open="true">Expand all groups</button>
+        <button type="button" data-open="false">Collapse all groups</button>
       </div>
     </div>
     <div class="frequency-results"></div>`;
@@ -111,7 +134,8 @@ export async function mountFrequency(panel) {
   const coverage = panel.querySelector('.frequency-coverage ul');
   const actions = panel.querySelector('.frequency-actions');
   const results = panel.querySelector('.frequency-results');
-  let openTopics = new Set();
+  const catalogue = Object.entries(data.topics).flatMap(([topic, skills]) => skills.map(skill => ({ topic, skill })));
+  let openGroups = new Set(['high']);
   let wasSearching = false;
 
   function setComponents() {
@@ -125,56 +149,58 @@ export async function mountFrequency(panel) {
   }
 
   function render() {
-    if (!wasSearching) {
-      openTopics = new Set([...results.querySelectorAll('.frequency-topic[open]')].map(topic => topic.dataset.name));
+    if (results.childElementCount && !wasSearching) {
+      openGroups = new Set([...results.querySelectorAll('.frequency-topic[open]')].map(group => group.dataset.band));
     }
+    const openSkills = new Set([...results.querySelectorAll('.frequency-refs[open]')].map(skill => skill.dataset.code));
     const query = search.value.trim().toLowerCase();
     const words = query ? query.split(/\s+/) : [];
-    const core = tier.value === 'core';
     const papers = data.papers.filter(paper => components[tier.value].includes(paper.variant[0])
-      && (period.value === 'current' ? paper.year >= 2025 : paper.year < 2025)
-      && (!component.value || paper.variant[0] === component.value));
-    const stats = countSkills(papers);
+      && (period.value === 'all' || (period.value === 'current' ? paper.year >= 2025 : paper.year < 2025))
+      && (!component.value || paper.variant[0] === component.value))
+      .sort((a, b) => b.year - a.year || a.variant.localeCompare(b.variant));
+    const total = papers.reduce((sum, paper) => sum + paper.maxMarks, 0);
+    const { bySkill, taggedMarks } = tally(papers);
+    const ranked = catalogue
+      .filter(({ topic, skill: [code, name] }) => (tier.value !== 'core' || code.startsWith('C') || bySkill.has(code))
+        && words.every(word => (name + ' ' + topic + ' ' + code).toLowerCase().includes(word)))
+      .map(entry => ({ ...entry, stats: bySkill.get(entry.skill[0]) }))
+      .sort((a, b) => (b.stats?.marks ?? 0) - (a.stats?.marks ?? 0) || a.skill[1].localeCompare(b.skill[1]));
+
     const groups = document.createDocumentFragment();
-    let count = 0;
-
-    for (const [name, skills] of Object.entries(data.topics)) {
-      const ranked = skills.filter(([code, title]) =>
-        (!core || code.startsWith('C') || stats.has(code))
-        && words.every(word => (name + ' ' + title + ' ' + code).toLowerCase().includes(word)));
-      if (!ranked.length) continue;
-
-      const appearances = ([code]) => stats.get(code)?.size ?? 0;
-      ranked.sort((a, b) => appearances(b) - appearances(a));
-      const seen = ranked.filter(skill => appearances(skill) > 0).length;
-      count += ranked.length;
-
+    for (const [key, title, description] of bands) {
+      const entries = ranked.filter(entry => bandFor(entry.stats?.marks ?? 0, total) === key);
+      if (!entries.length) continue;
       const group = element('details', '', 'frequency-topic');
-      group.dataset.name = name;
-      group.open = Boolean(query) || openTopics.has(name);
+      group.dataset.band = key;
+      group.open = Boolean(query) || openGroups.has(key);
       const summary = element('summary', '', 'frequency-topic-summary');
-      summary.append(element('strong', name), element('span',
-        plural(ranked.length, 'skill') + (papers.length ? ' · ' + seen + ' seen in sample' : ''),
-        'frequency-meta'));
-      const list = element('ul', '', 'frequency-skills');
-      for (const skill of ranked) list.append(skillRow(skill, stats.get(skill[0]), papers.length, core));
+      summary.append(element('strong', title), element('span',
+        plural(entries.length, 'concept') + ' · ' + description, 'frequency-meta'));
+      const list = element('ol', '', 'frequency-skills');
+      for (const entry of entries) {
+        const row = skillRow(entry, total);
+        row.firstElementChild.open = openSkills.has(entry.skill[0]);
+        list.append(row);
+      }
       group.append(summary, list);
       groups.append(group);
     }
-
     results.replaceChildren(groups);
     wasSearching = Boolean(query);
-    actions.hidden = count === 0;
+    actions.hidden = !ranked.length;
+    const years = papers.map(paper => paper.year);
+    const yearLabel = years.length ? (Math.min(...years) === Math.max(...years)
+      ? String(years[0]) : Math.min(...years) + '–' + Math.max(...years)) : '';
+    const sample = papers.length ? plural(papers.length, 'reviewed paper') + ' · Feb/Mar ' + yearLabel
+      + ' · ' + fmt(taggedMarks) + ' of ' + fmt(total) + ' marks tagged.' : 'No reviewed papers match these filters.';
+    status.textContent = sample + ' ' + (ranked.length ? plural(ranked.length, 'concept') + '.' : 'No concepts match your search.');
+
     coverage.replaceChildren(...papers.map(paper => {
       const item = element('li');
-      item.append(paperLink(paper), ' · ', paperLink(paper, 'ms'));
+      item.append(link(paperLabel(paper) + ' mark scheme', paperUrl(paper, 'ms')));
       return item;
     }));
-    const years = [...new Set(papers.map(paper => paper.year))].sort((a, b) => a - b);
-    const sample = papers.length
-      ? plural(papers.length, 'reviewed paper') + ' · ' + years.join(', ')
-      : 'No reviewed papers match these filters';
-    status.textContent = sample + '. ' + (count ? plural(count, 'skill') + '.' : 'No skills match your search.');
   }
 
   actions.addEventListener('click', event => {

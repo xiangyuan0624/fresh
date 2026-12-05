@@ -499,14 +499,14 @@
       <header class="cp">
         <p class="cp-k">Cambridge IGCSE Mathematics · 0580</p>
         <h1 class="cp-t">Past-paper frequency.</h1>
-        <p class="cp-sub">See which skills appeared in the papers reviewed so far.</p>
+        <p class="cp-sub">Rank concepts by past-paper marks and practise the individual question parts that tested them.</p>
         <div class="cp-row"><a class="pill glass" href="#book/ig">Back to IGCSE Mathematics</a></div>
       </header>
       <section class="frequency" aria-label="Skill frequency">
         <p class="frequency-status" role="status">Loading reviewed papers…</p>
       </section>`;
     const panel = $('.frequency', view);
-    import('./el-frequency.mjs?v=1')
+    import('./el-frequency.mjs?v=2')
       .then(({ mountFrequency }) => mountFrequency(panel))
       .catch(() => {
         $('.frequency-status', panel).textContent = 'The reviewed papers could not load. Reload the page to try again.';

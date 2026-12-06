@@ -150,6 +150,10 @@ export async function mountFrequency(panel) {
     </details>
     <div class="frequency-toolbar">
       <p class="frequency-status" role="status"></p>
+      <div class="frequency-actions" hidden>
+        <button type="button" data-open="true">Expand all groups</button>
+        <button type="button" data-open="false">Collapse all groups</button>
+      </div>
     </div>
     <div class="frequency-results"></div>`;
 
@@ -159,6 +163,7 @@ export async function mountFrequency(panel) {
   const component = panel.querySelector('[name="component"]');
   const status = panel.querySelector('.frequency-status');
   const coverage = panel.querySelector('.frequency-coverage ul');
+  const actions = panel.querySelector('.frequency-actions');
   const results = panel.querySelector('.frequency-results');
   const catalogue = Object.entries(data.topics).flatMap(([topic, skills]) => skills.map(skill => ({ topic, skill })));
   let openGroups = new Set(['high']);
@@ -215,6 +220,7 @@ export async function mountFrequency(panel) {
     }
     results.replaceChildren(groups);
     wasSearching = Boolean(query);
+    actions.hidden = !ranked.length;
     const years = papers.map(paper => paper.year);
     const yearLabel = years.length ? (Math.min(...years) === Math.max(...years)
       ? String(years[0]) : Math.min(...years) + '–' + Math.max(...years)) : '';
@@ -228,6 +234,12 @@ export async function mountFrequency(panel) {
       return item;
     }));
   }
+
+  actions.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    for (const group of results.querySelectorAll('.frequency-topic')) group.open = button.dataset.open === 'true';
+  });
   for (const select of [tier, period]) select.addEventListener('change', () => {
     setComponents();
     render();

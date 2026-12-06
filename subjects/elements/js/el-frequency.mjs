@@ -1,5 +1,29 @@
 const components = { core: ['1', '3'], extended: ['2', '4'] };
 const sessions = { mar: 'Feb/Mar', jun: 'May/Jun', nov: 'Oct/Nov' };
+const archiveSessions = { mar: 'feb-march', jun: 'may-june', nov: 'oct-nov' };
+const paperKey = ({ year, session, variant }) => year + ':' + session + ':' + variant;
+const paperOrder = (a, b) => b.year - a.year
+  || Object.keys(sessions).indexOf(b.session) - Object.keys(sessions).indexOf(a.session)
+  || a.variant.localeCompare(b.variant);
+
+function archivePapers() {
+  const papers = [];
+  for (let year = 2018; year <= 2025; year++) {
+    for (const session of Object.keys(sessions)) {
+      for (const component of ['1', '2', '3', '4']) {
+        for (const variant of session === 'mar' ? ['2'] : ['1', '2', '3']) {
+          papers.push({ year, session, variant: component + variant });
+        }
+      }
+    }
+  }
+  return papers.sort(paperOrder);
+}
+
+function archiveUrl({ year, session, variant }) {
+  return 'https://nobleeducators.com/past-papers/igcse/mathematics-0580/'
+    + year + '-' + archiveSessions[session] + '/paper-' + variant;
+}
 const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
 const markNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const fmt = number => markNumber.format(number);
@@ -28,15 +52,24 @@ function paperLabel(paper) {
 }
 
 function paperUrl(paper, type, page) {
+  if (paper.session !== 'mar') {
+    const session = paper.session === 'jun' ? 's' : 'w';
+    return 'https://papers.xtremepape.rs/CAIE/IGCSE/Mathematics%20%280580%29/0580_'
+      + session + paper.year % 100 + '_' + type + '_' + paper.variant + '.pdf' + (page ? '#page=' + page : '');
+  }
   return 'https://files.askzbot.com/papers/cie/0580/' + paper.year + '-' + paper.session
     + '/' + type + '-' + paper.variant + '.pdf' + (page ? '#page=' + page : '');
 }
 
 function tally(papers) {
   const bySkill = new Map();
+  const seen = new Set();
   let taggedMarks = 0;
   for (const paper of papers) {
     for (const [ref, marks, page, codes] of paper.questions) {
+      const key = paperKey(paper) + ':' + ref;
+      if (seen.has(key)) continue;
+      seen.add(key);
       const skills = [...new Set(codes)];
       if (!skills.length) continue;
       taggedMarks += marks;
@@ -125,7 +158,7 @@ function skillRow({ skill: [code, name, lesson], topic, stats }, total, packFilt
 }
 
 export async function mountFrequency(panel) {
-  const response = await fetch(new URL('../data/reviewed-papers.json?v=2', import.meta.url));
+  const response = await fetch(new URL('../data/reviewed-papers.json?v=3', import.meta.url));
   if (!response.ok) throw new Error('Reviewed papers HTTP ' + response.status);
   const data = await response.json();
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
@@ -143,17 +176,14 @@ export async function mountFrequency(panel) {
     </div>
     <details class="frequency-coverage">
       <summary>Which papers are included and how marks are counted</summary>
-      <p>The sample covers the February/March sitting from 2018 to 2025. Filter to the 2025 format to compare papers that use the current structure.</p>
+      <p>Rankings and topic practice use the papers marked Topic indexed below. Papers awaiting topic review are available in the archive.</p>
       <p>Each question part uses its printed mark value. For a part tagged with several concepts, we divide the marks evenly between them for the ranking. A concept’s share uses the full marks available in the selected papers. Questions on removed topics stay outside the rankings.</p>
       <p>Expand a concept to see its question parts. Each reference opens the source at the relevant page when available.</p>
+      <p>May/June 2020 papers were published for practice. The exams were cancelled, so these papers are outside the rankings.</p>
       <ul></ul>
     </details>
     <div class="frequency-toolbar">
       <p class="frequency-status" role="status"></p>
-      <div class="frequency-actions" hidden>
-        <button type="button" data-open="true">Expand all groups</button>
-        <button type="button" data-open="false">Collapse all groups</button>
-      </div>
     </div>
     <div class="frequency-results"></div>`;
 
@@ -163,8 +193,8 @@ export async function mountFrequency(panel) {
   const component = panel.querySelector('[name="component"]');
   const status = panel.querySelector('.frequency-status');
   const coverage = panel.querySelector('.frequency-coverage ul');
-  const actions = panel.querySelector('.frequency-actions');
   const results = panel.querySelector('.frequency-results');
+  const archive = archivePapers();
   const catalogue = Object.entries(data.topics).flatMap(([topic, skills]) => skills.map(skill => ({ topic, skill })));
   let openGroups = new Set(['high']);
   let wasSearching = false;
@@ -186,10 +216,13 @@ export async function mountFrequency(panel) {
     const openSkills = new Set([...results.querySelectorAll('.frequency-refs[open]')].map(skill => skill.dataset.code));
     const query = search.value.trim().toLowerCase();
     const words = query ? query.split(/\s+/) : [];
-    const papers = data.papers.filter(paper => components[tier.value].includes(paper.variant[0])
+    const matchesFilters = paper => components[tier.value].includes(paper.variant[0])
       && (period.value === 'all' || (period.value === 'current' ? paper.year >= 2025 : paper.year < 2025))
-      && (!component.value || paper.variant[0] === component.value))
-      .sort((a, b) => b.year - a.year || a.variant.localeCompare(b.variant));
+      && (!component.value || paper.variant[0] === component.value);
+    const archiveSelection = archive.filter(matchesFilters);
+    const papers = data.papers.filter(paper => matchesFilters(paper) && !(paper.year === 2020 && paper.session === 'jun'))
+      .sort(paperOrder);
+    const indexed = new Set(papers.map(paperKey));
     const total = papers.reduce((sum, paper) => sum + paper.maxMarks, 0);
     const { bySkill, taggedMarks } = tally(papers);
     const ranked = catalogue
@@ -220,26 +253,20 @@ export async function mountFrequency(panel) {
     }
     results.replaceChildren(groups);
     wasSearching = Boolean(query);
-    actions.hidden = !ranked.length;
-    const years = papers.map(paper => paper.year);
-    const yearLabel = years.length ? (Math.min(...years) === Math.max(...years)
-      ? String(years[0]) : Math.min(...years) + '–' + Math.max(...years)) : '';
-    const sample = papers.length ? plural(papers.length, 'reviewed paper') + ' · Feb/Mar ' + yearLabel
-      + ' · ' + fmt(taggedMarks) + ' of ' + fmt(total) + ' marks tagged.' : 'No reviewed papers match these filters.';
+    const sample = fmt(indexed.size) + ' of ' + plural(archiveSelection.length, 'archived paper')
+      + ' topic indexed' + (papers.length ? ' · ' + fmt(taggedMarks) + ' of ' + fmt(total) + ' marks tagged.' : '.');
     status.textContent = sample + ' ' + (ranked.length ? plural(ranked.length, 'concept') + '.' : 'No concepts match your search.');
 
-    coverage.replaceChildren(...papers.map(paper => {
+    coverage.replaceChildren(...archiveSelection.map(paper => {
       const item = element('li');
-      item.append(link(paperLabel(paper) + ' mark scheme', paperUrl(paper, 'ms')));
+      const reviewed = indexed.has(paperKey(paper));
+      const cancelled = paper.year === 2020 && paper.session === 'jun';
+      item.append(link(paperLabel(paper), reviewed ? paperUrl(paper, 'qp') : archiveUrl(paper)),
+        reviewed ? ' · Topic indexed · ' : cancelled ? ' · Practice only (exam cancelled)' : ' · Topic review pending');
+      if (reviewed) item.append(link('Mark scheme', paperUrl(paper, 'ms')));
       return item;
     }));
   }
-
-  actions.addEventListener('click', event => {
-    const button = event.target.closest('button');
-    if (!button) return;
-    for (const group of results.querySelectorAll('.frequency-topic')) group.open = button.dataset.open === 'true';
-  });
   for (const select of [tier, period]) select.addEventListener('change', () => {
     setComponents();
     render();

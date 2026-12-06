@@ -8,6 +8,7 @@ in PATH. Source PDFs must live outside the web root.
 """
 
 import argparse
+from collections import defaultdict
 from dataclasses import dataclass
 from functools import lru_cache
 from html import escape
@@ -88,7 +89,7 @@ def ordered_row(page_num, row):
         yield Position(page_num, y), x, text, marks, bottom
 
 
-def index_paper(path, year, variant):
+def index_paper(path, year, session, variant):
     with pdf.open(path) as document:
         starts, ends = {}, {}
         number = ""
@@ -128,7 +129,7 @@ def index_paper(path, year, variant):
 
         indexed = {}
         for ref, spans in ends.items():
-            aliases = MARK_ALIASES.get((year, variant, ref), ())
+            aliases = MARK_ALIASES.get((year, variant, ref), ()) if session == "mar" else ()
             if len(aliases) != len(spans):
                 aliases = ()
             if aliases:
@@ -166,7 +167,12 @@ def part_clips(document, starts, span, ref):
         next_start = min(children)
         if next_start > parent_start and (next_start.page != parent_start.page or next_start.y - parent_start.y > 20):
             setup.extend(clip_range(document, parent_start, next_start, is_setup=True))
-    return setup + clip_range(document, start, stop)
+    # Do not let answer-space padding include the following question label.
+    following = min((pos for key, pos in starts.items()
+                     if start < pos < stop and not key.startswith(ref + "(")), default=None)
+    if following:
+        stop = Position(following.page, following.y - 2)
+    return setup, clip_range(document, start, stop)
 
 
 def clip_range(document, start, stop, is_setup=False):
@@ -193,41 +199,81 @@ def paper_path(directory, year, session, variant):
 
 
 def selected_questions(data, code, tier, period, component):
+    seen = set()
     for paper in sorted(data["papers"], key=lambda p: (-p["year"], p["variant"])):
         year, session, variant = paper["year"], paper["session"], paper["variant"]
+        if year == 2020 and session == "jun":
+            continue
         if variant[0] not in VARIANTS[tier] or component and component != variant[0]:
             continue
         if (period == "current" and year < 2025) or (period == "legacy" and year >= 2025):
             continue
         for ref, marks, source_page, codes in paper["questions"]:
-            if code in codes:
+            key = (year, session, variant, ref)
+            if code in codes and key not in seen:
+                seen.add(key)
                 yield year, session, variant, ref, marks, source_page
+
+
+def join_clips(clips):
+    """Combine repeated setup and overlapping crops in source order."""
+    merged = []
+    for page, rect in sorted(clips, key=lambda clip: (clip[0], clip[1].y0)):
+        if merged and merged[-1][0] == page and rect.y0 <= merged[-1][1].y1:
+            merged[-1] = (page, merged[-1][1] | rect)
+        else:
+            merged.append((page, rect))
+    return merged
 
 
 def assemble_pack(directory, entries, title):
     missing = []
+    grouped = defaultdict(dict)
+    for year, session, variant, ref, marks, source_page in entries:
+        main = ref.split("(", 1)[0]
+        grouped[year, session, variant, main].setdefault(ref, (marks, source_page))
+
     with pdf.open() as output:
-        for year, session, variant, ref, marks, source_page in entries:
-            identity = f"{SESSION_LABELS[session]} {year} / 0580-{variant} / Q{ref}"
+        for (year, session, variant, main), parts in grouped.items():
+            paper_label = f"{SESSION_LABELS[session]} {year} / 0580-{variant}"
             path = paper_path(directory, year, session, variant)
             if not path:
-                missing.append(identity + " (source file missing)")
+                missing.append(f"{paper_label} / Q{main} (source file missing)")
                 continue
-            starts, index = cached_index(path, path.stat().st_mtime_ns, year, variant)
-            span = index.get(ref)
-            if not span or not span[0] or span[2] not in (None, marks) or abs(span[0].page + 1 - source_page) > (1 if span[2] is None else 2):
-                missing.append(identity + " (crop needs review)")
-                continue
-            span_start, span_end, _ = span
-            if not span_start < span_end:
-                missing.append(identity + " (crop needs review)")
-                continue
+            starts, index = cached_index(path, path.stat().st_mtime_ns, year, session, variant)
+            clips = []
+            subparts = {}
             with pdf.open(path) as source:
-                clips = part_clips(source, starts, span, ref)
-                if not clips:
-                    missing.append(identity + " (empty crop)")
-                    continue
-                add_question(output, source, clips, title, identity, year, marks)
+                for ref, (marks, source_page) in parts.items():
+                    span = index.get(ref)
+                    if (not span or not span[0] or not span[0] < span[1]
+                            or span[2] not in (None, marks)
+                            or abs(span[0].page + 1 - source_page) > (1 if span[2] is None else 2)):
+                        missing.append(f"{paper_label} / Q{ref} (crop needs review)")
+                        continue
+                    setup, body = part_clips(source, starts, span, ref)
+                    if not body:
+                        missing.append(f"{paper_label} / Q{ref} (empty crop)")
+                        continue
+                    # Aliases can point to the same printed region. Keep one copy.
+                    body_key = tuple((page, tuple(rect)) for page, rect in body)
+                    if body_key in subparts:
+                        continue
+                    subparts[body_key] = marks
+                    clips.extend(setup)
+                    clips.extend(body)
+                if subparts:
+                    identity = f"{paper_label} / Q{main}"
+                    if len(subparts) > 1 or main not in parts:
+                        identity += " (selected parts)"
+                    # These Core subparts refer to a graph drawn in an earlier part.
+                    context = ""
+                    if session == "mar" and variant == "32" and any("(a)(iii)" in ref for ref in parts):
+                        context = {
+                            (2022, "8"): "Graph for part (a): y = x^2 + 6x - 160",
+                            (2024, "5"): "Graph for part (a): y = -x^2 + 5x + 7",
+                        }.get((year, main), "")
+                    add_question(output, source, join_clips(clips), title, identity, year, sum(subparts.values()), context)
         if not output.page_count:
             return None, missing
         output.set_metadata({"title": title + " - Past-paper practice", "subject": "Cambridge IGCSE Mathematics 0580"})
@@ -235,11 +281,11 @@ def assemble_pack(directory, entries, title):
 
 
 @lru_cache(maxsize=64)
-def cached_index(path, modified, year, variant):
-    return index_paper(path, year, variant)
+def cached_index(path, modified, year, session, variant):
+    return index_paper(path, year, session, variant)
 
 
-def add_question(output, source, clips, title, identity, year, marks):
+def add_question(output, source, clips, title, identity, year, marks, context=""):
     page = None
     y = 0
     for number, rect in clips:
@@ -255,6 +301,9 @@ def add_question(output, source, clips, title, identity, year, marks):
             page.insert_text((42, 814), f"Source: Cambridge IGCSE Mathematics 0580. Copyright {owner} {year}.", fontsize=8)
             page.insert_text((528, 814), str(output.page_count), fontsize=8)
             y = 77
+            if context:
+                page.insert_text((42, 84), context, fontsize=10)
+                y = 97
         # Rasterize the clipped area only. Copying a PDF page and setting its
         # crop box would leave the rest of that page recoverable in the file.
         pixmap = source[number].get_pixmap(matrix=pdf.Matrix(2.5, 2.5), clip=rect, alpha=False)

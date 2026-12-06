@@ -143,6 +143,12 @@
 
 .frequency-pack { margin: 8px 0 12px; }
 .frequency-pack .pill { min-height: 40px; padding: 8px 16px; font-size: 14px; }
-.frequency-pack .pill:disabled { opacity: .7; cursor: wait; }
-.frequency-pack [role="status"] { margin: 6px 0 0; white-space: pre-line; }
-.frequency-pack [role="status"]:empty { display: none; }
+.frequency-pack-container { margin-top: 10px; }
+.frequency-pack-viewer {
+  display: block;
+  width: 100%;
+  height: clamp(400px, 75vh, 900px);
+  border: 1px solid var(--tile2);
+  border-radius: 12px;
+  background: #fff;
+}

@@ -69,37 +69,30 @@ function questionRow({ paper, ref, marks, page, credit }) {
   return row;
 }
 
-function packButton(code, filters) {
+function packViewer(code, name, filters) {
   const area = element('div', '', 'frequency-pack');
-  const button = element('button', 'Download practice PDF', 'pill');
+  const button = element('button', 'Show practice PDF', 'pill');
   button.type = 'button';
-  const status = element('p', '', 'frequency-meta');
-  status.setAttribute('role', 'status');
-  button.addEventListener('click', async () => {
-    button.disabled = true;
-    status.textContent = 'Making your practice PDF…';
-    try {
+  button.setAttribute('aria-expanded', 'false');
+  const container = element('div', '', 'frequency-pack-container');
+  container.id = 'practice-pdf-' + code;
+  container.hidden = true;
+  button.setAttribute('aria-controls', container.id);
+
+  button.addEventListener('click', () => {
+    const show = container.hidden;
+    if (show && !container.firstChild) {
       const params = new URLSearchParams({ code, ...filters });
-      const response = await fetch('/__fresh_maths_pack/download?' + params);
-      if (response.status === 422) throw new Error(await response.text());
-      if (!response.ok) throw new Error('The practice PDF could not be made. Please try again.');
-      const file = await response.blob();
-      const url = URL.createObjectURL(file);
-      const download = link('', url);
-      download.download = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1]
-        || 'maths-practice.pdf';
-      area.append(download);
-      download.click();
-      download.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 15000);
-      status.textContent = 'Practice PDF downloaded.';
-    } catch (error) {
-      status.textContent = error.message;
-    } finally {
-      button.disabled = false;
+      const viewer = element('iframe', '', 'frequency-pack-viewer');
+      viewer.title = name + ' practice PDF';
+      viewer.src = '/__fresh_maths_pack/view?' + params;
+      container.append(viewer);
     }
+    container.hidden = !show;
+    button.setAttribute('aria-expanded', String(show));
+    button.textContent = show ? 'Hide practice PDF' : 'Show practice PDF';
   });
-  area.append(button, status);
+  area.append(button, container);
   return area;
 }
 function skillRow({ skill: [code, name, lesson], topic, stats }, total, packFilters) {
@@ -118,7 +111,7 @@ function skillRow({ skill: [code, name, lesson], topic, stats }, total, packFilt
   summary.append(title, topicLabel, element('span', detail, 'frequency-marks'));
   const body = element('div', '', 'frequency-skill-body');
   if (parts) {
-    if (packFilters) body.append(packButton(code, packFilters));
+    if (packFilters) body.append(packViewer(code, name, packFilters));
     const questions = element('ul', '', 'frequency-question-list');
     for (const question of stats.questions) questions.append(questionRow(question));
     body.append(questions);
@@ -136,7 +129,7 @@ export async function mountFrequency(panel) {
   if (!response.ok) throw new Error('Reviewed papers HTTP ' + response.status);
   const data = await response.json();
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-  const canDownload = local && await fetch('/__fresh_maths_pack/status')
+  const canPreview = local && await fetch('/__fresh_maths_pack/status')
     .then(result => result.ok && result.headers.get('Content-Type')?.startsWith('application/json'))
     .catch(() => false);
   if (!panel.isConnected) return;
@@ -205,7 +198,7 @@ export async function mountFrequency(panel) {
       .map(entry => ({ ...entry, stats: bySkill.get(entry.skill[0]) }))
       .sort((a, b) => (b.stats?.marks ?? 0) - (a.stats?.marks ?? 0) || a.skill[1].localeCompare(b.skill[1]));
 
-    const packFilters = canDownload ? { tier: tier.value, period: period.value, component: component.value } : null;
+    const packFilters = canPreview ? { tier: tier.value, period: period.value, component: component.value } : null;
     const groups = document.createDocumentFragment();
     for (const [key, title, description] of bands) {
       const entries = ranked.filter(entry => bandFor(entry.stats?.marks ?? 0, total) === key);

@@ -10,13 +10,14 @@ in PATH. Source PDFs must live outside the web root.
 import argparse
 from dataclasses import dataclass
 from functools import lru_cache
+from html import escape
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 from threading import Lock
 import re
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pymupdf as pdf
 
@@ -261,11 +262,37 @@ def add_question(output, source, clips, title, identity, year, marks):
         y += height + 6
 
 
+def viewer_html(title, filters, page_count):
+    page_url = "/__fresh_maths_pack/page?" + escape(urlencode(filters), quote=True)
+    images = "".join(
+        f'<img src="{page_url}&amp;number={n}" alt="Practice PDF page {n} of {page_count}" '
+        f'loading="{"eager" if n == 1 else "lazy"}" width="595" height="842">'
+        for n in range(1, page_count + 1)
+    )
+    return f"""<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{escape(title)} practice PDF</title>
+<style>
+html {{ color-scheme: dark; }}
+body {{ margin: 0; background: #29292b; color: #fff; font: 14px system-ui, sans-serif; }}
+p {{ margin: 0; padding: 10px 14px; text-align: center; }}
+img {{ display: block; width: min(100%, 760px); height: auto; aspect-ratio: 595 / 842;
+       margin: 0 auto 12px; background: #fff; }}
+</style>
+<main aria-label="{escape(title, quote=True)} practice PDF">
+<p>{page_count} {'page' if page_count == 1 else 'pages'}</p>
+{images}
+</main></html>""".encode("utf-8")
+
 def serve(directory, port):
     data = json.loads(DATASET.read_text(encoding="utf-8"))
     names = {code: title for skills in data["topics"].values() for code, title, _ in skills}
     # PyMuPDF operators must run in one thread at a time.
     pdf_lock = Lock()
+
+    @lru_cache(maxsize=8)
+    def compiled_pack(entries, title, versions):
+        return assemble_pack(directory, entries, title)
 
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
@@ -275,7 +302,7 @@ def serve(directory, port):
             url = urlsplit(self.path)
             if url.path == "/__fresh_maths_pack/status":
                 return self.send_payload(b'{"enabled":true}', "application/json")
-            if url.path != "/__fresh_maths_pack/download":
+            if url.path not in {"/__fresh_maths_pack/view", "/__fresh_maths_pack/page", "/__fresh_maths_pack/download"}:
                 return super().do_GET()
             params = parse_qs(url.query)
             code = params.get("code", [""])[0]
@@ -287,11 +314,34 @@ def serve(directory, port):
             entries = list(selected_questions(data, code, tier, period, component))
             if not entries:
                 return self.send_error(HTTPStatus.NOT_FOUND, "No matching question parts")
+            wants_page = url.path == "/__fresh_maths_pack/page"
+            page_num = params.get("number", [""])[0]
+            if wants_page and not re.fullmatch(r"[1-9][0-9]{0,3}", page_num):
+                return self.send_error(HTTPStatus.BAD_REQUEST, "Invalid PDF page number")
+            versions = []
+            for year, session, variant in {entry[:3] for entry in entries}:
+                source = paper_path(directory, year, session, variant)
+                if source:
+                    versions.append((str(source), source.stat().st_mtime_ns))
             with pdf_lock:
-                pack, missing = assemble_pack(directory, entries, names[code])
+                pack, missing = compiled_pack(tuple(entries), names[code], tuple(sorted(versions)))
+                if not missing and url.path != "/__fresh_maths_pack/download":
+                    with pdf.open(stream=pack, filetype="pdf") as document:
+                        page_count = len(document)
+                        if wants_page and int(page_num) <= page_count:
+                            page = document[int(page_num) - 1]
+                            pixels = page.get_pixmap(matrix=pdf.Matrix(1.6, 1.6), alpha=False)
+                            png = pixels.tobytes("png")
             if missing:
                 message = "Could not include " + str(len(missing)) + " question part(s):\n" + "\n".join(missing)
                 return self.send_payload(message.encode("utf-8"), "text/plain; charset=utf-8", HTTPStatus.UNPROCESSABLE_ENTITY)
+            if wants_page:
+                if int(page_num) > page_count:
+                    return self.send_error(HTTPStatus.NOT_FOUND, "PDF page not found")
+                return self.send_payload(png, "image/png")
+            if url.path == "/__fresh_maths_pack/view":
+                filters = {"code": code, "tier": tier, "period": period, "component": component}
+                return self.send_payload(viewer_html(names[code], filters, page_count), "text/html; charset=utf-8")
             slug = re.sub(r"[^a-z0-9]+", "-", names[code].lower()).strip("-")
             return self.send_payload(pack, "application/pdf", filename=f"{slug}-{tier}-past-questions.pdf")
 
